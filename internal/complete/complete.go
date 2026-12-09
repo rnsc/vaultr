@@ -31,7 +31,7 @@ type NamespaceSource interface {
 
 // Commands and their flags, for completing the first word and options.
 var (
-	Commands = []string{"find", "get", "versions", "open", "env", "exec", "login", "index", "refresh", "status", "purge", "config", "completion", "extension", "version", "help"}
+	Commands = []string{"find", "get", "versions", "meta", "open", "env", "exec", "login", "index", "refresh", "status", "purge", "config", "completion", "extension", "version", "help"}
 
 	// Every command but login and extension takes --ns/--namespace,
 	// before or after it.
@@ -40,6 +40,7 @@ var (
 		"find":      {"--json", "--values", "-n", "-r", "--refresh", "--all-ns", "--ns", "--namespace"},
 		"get":       {"--json", "--version", "--ns", "--namespace"},
 		"versions":  {"--json", "--ns", "--namespace"},
+		"meta":      {"--json", "--ns", "--namespace"},
 		"open":      {"--print", "--ns", "--namespace"},
 		"env":       {"--prefix", "--format", "--ns", "--namespace"},
 		"exec":      {"--prefix", "--ns", "--namespace"},
@@ -89,7 +90,7 @@ func Candidates(ctx context.Context, sources []Source, args []string) []string {
 		return filter(flags[cmd], cur)
 	}
 	switch cmd {
-	case "get", "versions", "open":
+	case "get", "versions", "meta", "open":
 		if last := prev[len(prev)-1]; last == "--version" || last == "-version" {
 			return nil // a version number
 		}

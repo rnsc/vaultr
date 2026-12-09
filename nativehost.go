@@ -99,7 +99,7 @@ func sameSetup(x, y *app) bool {
 		s := a.settings
 		return []any{a.client.Addr, a.client.Namespace, a.client.Token(), s.Vault.TokenNamespace,
 			s.Vault.CACert, s.Vault.ClientCert, s.Vault.ClientKey, s.Vault.SkipVerify,
-			s.Mounts, s.PathsOnly, s.MaxAge, s.CacheDir, s.Workers}
+			s.Mounts, s.PathsOnly, s.IndexMetadata, s.MaxAge, s.CacheDir, s.Workers}
 	}
 	return reflect.DeepEqual(key(x), key(y))
 }

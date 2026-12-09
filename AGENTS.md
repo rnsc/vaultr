@@ -35,7 +35,8 @@ names from a local index, and fetches values live on demand.
 
 ## Rules that must not break
 
-- **The cache never holds secret values**, only paths and key names. It is
+- **The cache never holds secret values**, only paths, key names and KV v2
+  custom metadata (which Vault doesn't treat as confidential). It is
   encrypted with a key bound to the token's cubbyhole and expires after at
   most 2 hours, checked against the server's clock. Keep all of that true.
 - **Go version:** `go.mod` says `go 1.24.7`, the minimum. Don't let

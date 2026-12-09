@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -276,11 +277,11 @@ func TestOldFormatIsRebuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(s.File())
-	raw = bytes.Replace(raw, []byte(`"version":2`), []byte(`"version":1`), 1)
+	raw = bytes.Replace(raw, []byte(fmt.Sprintf(`"version":%d`, formatVersion)), []byte(fmt.Sprintf(`"version":%d`, formatVersion-1)), 1)
 	if err := os.WriteFile(s.File(), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := (&Store{Dir: s.Dir, Client: s.Client}).Load(ctx); !errors.Is(err, ErrStale) {
-		t.Errorf("format 1 file: %v", err)
+		t.Errorf("previous format file: %v", err)
 	}
 }

@@ -1,17 +1,17 @@
 # vaultr
 
 Fast keyword search over HashiCorp Vault KV secrets. It searches every
-path and every key name across all KV mounts. Values are fetched live, only
-when you ask for them.
+path, every key name and the custom metadata of every secret across all
+KV mounts. Values are fetched live, only when you ask for them.
 
 ![vaultr TUI: search, reveal a value, refresh the index](demo/tui.gif)
 
 ![vaultr CLI: find, get, and refresh](demo/cli.gif)
 
 - **Recursive index** of every KV v1/v2 mount the token can see (concurrent crawl).
-- **Instant search**: all terms must match a path or a key name. `k:` / `p:` limit a term to keys or paths.
+- **Instant search**: all terms must match a path, a key name or custom metadata. `k:` / `p:` / `m:` limit a term to keys, paths or metadata.
 - **TUI** for browsing and copying. The **CLI** (`find`, `get`) works for scripts and pipes.
-- **Encrypted, time-bombed local cache** holding paths and key names only. It never stores values.
+- **Encrypted, time-bombed local cache** holding paths, key names and custom metadata only. It never stores values.
 - **Browser extension** that fills the focused form field with a value, through the vaultr binary.
 
 ## Install
@@ -64,6 +64,8 @@ vaultr find --json -n 20 redis  # JSON lines
 vaultr find -r paypal           # refresh the index first (secret added since)
 vaultr -r                       # TUI, refreshing the index at startup
 vaultr get secret/prod/db password
+vaultr meta secret/prod/db      # metadata: times, version settings, custom metadata
+vaultr find m:owner=team-a      # search custom metadata
 vaultr login                    # log in with the [auth] defaults from the config
 vaultr login -method ldap -username jdoe
 vaultr index                    # force a rebuild
@@ -120,9 +122,13 @@ Another shell? See [Contributing](#contributing).
 | `prod password`    | rows matching both terms (for example path has `prod`, key is `password`) |
 | `k:token`          | key names containing `token`                                |
 | `p:payments api`   | paths containing `payments`, with `api` in the path or key  |
+| `m:team-a`         | secrets whose custom metadata has `team-a` in a key or value |
+| `m:owner=team-a`   | secrets whose custom metadata has `owner` set to `team-a` (or a value starting with it) |
 
 Matching is case-insensitive. Exact key names rank first, then key prefixes,
-then the last path segment.
+then the last path segment. Plain terms match custom metadata too, but rank
+below any path or key match. Results that matched metadata show the
+matching `key=value` pairs.
 
 ### Secrets as environment variables
 
@@ -159,6 +165,49 @@ vaultr get --version 2 secret/prod/db/postgres password
 
 Vault records when each version was written, not who wrote it (only its
 audit log knows). KV v1 mounts keep no versions.
+
+### Metadata (KV v2)
+
+`vaultr meta PATH` shows what Vault keeps about a secret besides its
+values: when it was created and last updated, its version settings, its
+custom metadata, and its versions.
+
+```
+$ vaultr meta secret/prod/payments/stripe
+secret/prod/payments/stripe
+  created        2026-11-02 09:14:03
+  updated        2026-12-09 08:01:44
+  versions       3 kept (1 to 3), current 3
+  max versions   mount default
+  delete after   mount default
+  check-and-set  not required
+
+custom metadata
+  owner          team-payments
+  rotation       quarterly
+
+VERSION  CREATED              STATE
+3        2026-12-09 08:01:44  current
+...
+```
+
+`--json` prints the same as one object, with Vault's field names
+(`custom_metadata`, `max_versions`, ...). "mount default" means the secret
+doesn't override the mount's setting.
+
+- **TUI:** `m` shows the metadata pane below the keys in the secret view.
+  Each pane scrolls on its own, so a secret with many keys doesn't push
+  the metadata off screen. `tab` moves the cursor between the panes, and
+  `c` copies the selected row of either one. The pane stays shown for the
+  next secrets until you press `m` again; `show_metadata = true` shows it
+  from the start.
+- **Search:** the index holds each secret's custom metadata, so a search
+  matches it (see [Query syntax](#query-syntax)). That takes one more
+  request per secret while indexing; `index_metadata = false` skips it.
+  `vaultr find --json` adds a `metadata` field to matching rows.
+- **Permissions:** metadata is read from `metadata/PATH`, which a policy
+  can allow or deny apart from the values. Without `read` on it, the
+  secret is still indexed and opens as usual, just without metadata.
 
 ### Recent secrets
 
@@ -203,8 +252,9 @@ added since, refresh it:
   the `-r` retry. `vaultr refresh` (or `vaultr index`) refreshes without
   searching.
 
-A refresh re-crawls every mount, which takes about a second for a few
-thousand secrets.
+A refresh re-crawls every mount, which takes a second or two for a few
+thousand secrets: one request per secret for its keys, and one more for
+its custom metadata on KV v2 (`index_metadata = false` skips that one).
 
 ### TUI keys
 
@@ -212,13 +262,15 @@ thousand secrets.
 |---------------------|-----------------------------------|-----------------|---------------|
 | type                | filter                            | `↑` `↓`         | select key    |
 | `↑` `↓` / `^j` `^k` | move                              | `r` / space     | reveal / hide |
-| `enter`             | open the secret (refresh the index when nothing matches) | `enter` / `c`   | copy value    |
+| `enter`             | open the secret (refresh the index when nothing matches) | `enter` / `c`   | copy value (or the metadata row selected) |
 | `^y`                | copy the row's value              | `y`             | copy path     |
 | `^o`                | copy the path                     | `R`             | reload        |
 | `^r`                | refresh the index                 | `esc`           | back          |
 | `^l`                | log in (again)                    | `^c`            | quit          |
 | `^e`                | edit the config file              | `[` / `]`       | older / newer version (KV v2) |
 |                     |                                   | `o`             | open in the Vault UI |
+|                     |                                   | `m`             | show / hide the metadata pane (KV v2) |
+|                     |                                   | `tab`           | move between the keys and metadata panes |
 | `^n`                | switch namespace ([more](#switching-namespaces)) |  |               |
 | `esc`               | clear the search (never quits)    |                 |               |
 | `^c`                | clear the search, or quit if it's empty |           |               |
@@ -246,7 +298,8 @@ starts `vaultr` and talks to it over stdin and stdout (native messaging).
 vaultr does the work with the same config, login, index and search as the
 CLI.
 
-- Search results hold paths and key names only.
+- Search results hold paths, key names and the custom metadata pairs
+  that matched, never values.
 - A value is read from Vault only when you pick a key, one key at a time.
   It goes from vaultr to the extension's background script and straight
   into the page. The popup never receives it.
@@ -394,6 +447,8 @@ default.
 | `workers`    | `VAULTR_WORKERS`    | `32`           | Concurrent requests while indexing                        |
 | `max_age`    | `VAULTR_MAX_AGE`    | `2h`           | Cache lifetime. Values above 2h are capped at 2h          |
 | `paths_only` | `VAULTR_PATHS_ONLY` | `false`        | Index paths only. Faster, and needs no `read` permission, but you can't search key names |
+| `index_metadata` | `VAULTR_INDEX_METADATA` | `true` | Index KV v2 custom metadata, so searches match it. One more request per secret while indexing |
+| `show_metadata` | `VAULTR_SHOW_METADATA` | `false` | Open the TUI's secret view with the metadata pane shown |
 | `clip_clear` | `VAULTR_CLIP_CLEAR` | `45s`          | Clipboard auto-clear delay in the TUI (`0` disables)      |
 | `reveal_timeout` | `VAULTR_REVEAL_TIMEOUT` | `30s`  | Hide values revealed in the TUI again after this long (`0` keeps them shown) |
 | `cache_dir`  | `VAULTR_CACHE_DIR`  | user cache dir | Where the encrypted index lives                           |
@@ -409,8 +464,10 @@ names.
 If the server has a rate limit quota (Vault Enterprise, and also Vault CE
 and OpenBao), a burst of index requests can get `HTTP 429` answers. vaultr
 waits and retries them, following the server's `Retry-After` when given,
-so a busy server makes indexing slower rather than incomplete. If it's
-still too slow, lower `workers`.
+so a busy server makes indexing slower rather than incomplete. A request
+gives up after waiting 2 minutes in all. Indexing custom metadata doubles
+the requests on KV v2 mounts; if it's still too slow, lower `workers` or
+set `index_metadata = false`.
 
 ### Logging in
 
@@ -580,11 +637,16 @@ itself.
 
 ## Cache security
 
-The cache holds secret **paths and key names, never values**, plus the
-last 10 rows you opened or copied in the TUI (also just path and key
-name). It is written
-with mode `0600` to `$XDG_CACHE_HOME/vaultr/` (`~/Library/Caches/vaultr` on
-macOS). There is one file per Vault address and namespace.
+The cache holds secret **paths, key names and custom metadata, never
+values**, plus the last 10 rows you opened or copied in the TUI (also
+just path and key name). It is written with mode `0600` to
+`$XDG_CACHE_HOME/vaultr/` (`~/Library/Caches/vaultr` on macOS). There is
+one file per Vault address and namespace.
+
+Vault doesn't treat custom metadata as confidential: anyone allowed to
+read a secret's metadata sees it, and Vault's documentation advises
+against putting sensitive data in it. Set `index_metadata = false` if
+yours holds something you'd rather not cache.
 
 It is encrypted with AES-256-GCM, using a key derived with HKDF-SHA256 from:
 
@@ -653,8 +715,9 @@ Chromium (`VAULTR_TEST_EXTENSION_CHROME`), and skips otherwise.
   with about 115 secrets, a KV v1 mount, an empty mount and a transit mount
   that must be ignored. It removes them afterwards. The tree includes
   deep nesting, a secret sharing its name with a folder, names with
-  spaces, `#`, `?` and non-ASCII characters, non-string values, and
-  deleted, destroyed and multi-version secrets. The fixture is written
+  spaces, `#`, `?` and non-ASCII characters, non-string values,
+  deleted, destroyed and multi-version secrets, and a secret with custom
+  metadata and version settings. The fixture is written
   with its own HTTP client, so it doesn't depend on the code under test.
   The suite covers:
   - mount discovery

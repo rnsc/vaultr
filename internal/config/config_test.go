@@ -245,6 +245,25 @@ func TestRevealTimeout(t *testing.T) {
 	}
 }
 
+func TestMetadataSettings(t *testing.T) {
+	isolate(t, nil, "")
+	if s := load(t); !s.IndexMetadata || s.ShowMetadata || s.Source["index_metadata"] != "default" || s.Source["show_metadata"] != "default" {
+		t.Errorf("defaults: index %v show %v (%s, %s)", s.IndexMetadata, s.ShowMetadata, s.Source["index_metadata"], s.Source["show_metadata"])
+	}
+	isolate(t, nil, "index_metadata = false\nshow_metadata = true\n")
+	if s := load(t); s.IndexMetadata || !s.ShowMetadata || s.Source["index_metadata"] != "config" || s.Source["show_metadata"] != "config" {
+		t.Errorf("from file: index %v show %v", s.IndexMetadata, s.ShowMetadata)
+	}
+	isolate(t, map[string]string{"VAULTR_INDEX_METADATA": "1", "VAULTR_SHOW_METADATA": "false"}, "index_metadata = false\nshow_metadata = true\n")
+	if s := load(t); !s.IndexMetadata || s.ShowMetadata || s.Source["show_metadata"] != "env VAULTR_SHOW_METADATA" {
+		t.Errorf("env: index %v show %v (%s)", s.IndexMetadata, s.ShowMetadata, s.Source["show_metadata"])
+	}
+	isolate(t, map[string]string{"VAULTR_INDEX_METADATA": "maybe"}, "")
+	if _, err := Load(); err == nil {
+		t.Error("bad boolean accepted")
+	}
+}
+
 func TestUILogin(t *testing.T) {
 	a := AuthSettings{Method: "oidc", Mount: "sso", Role: "dev", Username: "u", Namespace: "team-a", CallbackPort: 8250}
 	if got, want := a.UILogin(), (vault.UILogin{Method: "oidc", Mount: "sso", Role: "dev", Namespace: "team-a"}); got != want {

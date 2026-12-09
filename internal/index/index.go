@@ -1,5 +1,5 @@
-// Package index crawls KV mounts and records secret paths and key names
-// (never values).
+// Package index crawls KV mounts and records secret paths, key names and
+// KV v2 custom metadata (never values).
 package index
 
 import (
@@ -19,6 +19,9 @@ type Entry struct {
 	Mount string   `json:"m"` // e.g. "secret/"
 	KV    int      `json:"v"`
 	Keys  []string `json:"k,omitempty"`
+	// Meta is the secret's custom metadata (KV v2). Vault doesn't treat it
+	// as confidential: anyone allowed to read the metadata sees it.
+	Meta map[string]string `json:"c,omitempty"`
 	// Namespace is set when searching several namespaces at once ("" is
 	// the root). Each namespace has its own cache, so it isn't stored.
 	Namespace string `json:"-"`
@@ -39,6 +42,7 @@ type Options struct {
 	Mounts     []vault.Mount
 	Workers    int
 	PathsOnly  bool           // skip reading secrets, index paths only
+	Metadata   bool           // also read KV v2 custom metadata (ignored with PathsOnly)
 	OnProgress func(Progress) // never called concurrently
 }
 
@@ -165,6 +169,9 @@ func (b *builder) read(ctx context.Context, m vault.Mount, rel string) {
 		}
 		sort.Strings(e.Keys)
 		// Values are dropped here and never leave this function.
+		if b.opt.Metadata && m.KVVersion == 2 {
+			e.Meta = b.metadata(ctx, m, rel)
+		}
 	}
 	b.mu.Lock()
 	b.entries = append(b.entries, e)
@@ -172,4 +179,25 @@ func (b *builder) read(ctx context.Context, m vault.Mount, rel string) {
 	if n := b.prog.secrets.Add(1); n%25 == 0 {
 		b.report()
 	}
+}
+
+// metadata reads a secret's custom metadata. Policies often grant data/
+// without metadata/, so a refusal is not counted as denied: the secret is
+// indexed anyway, just without metadata.
+func (b *builder) metadata(ctx context.Context, m vault.Mount, rel string) map[string]string {
+	if !b.acquire(ctx) {
+		return nil
+	}
+	meta, err := b.c.SecretMetadata(ctx, m, rel)
+	b.release()
+	if err != nil {
+		if !errors.Is(err, vault.ErrForbidden) && !errors.Is(err, vault.ErrNotFound) {
+			b.fail(err)
+		}
+		return nil
+	}
+	if len(meta.Custom) == 0 {
+		return nil
+	}
+	return meta.Custom
 }

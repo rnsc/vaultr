@@ -93,6 +93,9 @@ type Secret struct {
 	// Deleted marks secrets whose latest KV v2 version is deleted or
 	// destroyed: they are listed but have no readable keys.
 	Deleted bool
+	// Meta is custom metadata (KV v2). Secrets that have it also get
+	// max_versions and delete_version_after set.
+	Meta map[string]string
 }
 
 // Full returns the logical path, e.g. "p-kv2/prod/db".
@@ -157,7 +160,8 @@ const (
 func tree(kv2, kv1 string) []Secret {
 	s := []Secret{
 		{Mount: kv2, Path: "prod/payments/stripe", Data: map[string]any{"api_key": "sk_live_fixture", "webhook_secret": "whsec_fixture"}},
-		{Mount: kv2, Path: "prod/db/postgres", Data: map[string]any{"username": "app", "password": "pg-prod-pass", "host": "db.prod.internal", "port": 5432}},
+		{Mount: kv2, Path: "prod/db/postgres", Data: map[string]any{"username": "app", "password": "pg-prod-pass", "host": "db.prod.internal", "port": 5432},
+			Meta: map[string]string{"owner": "team-payments", "rotation": "quarterly"}},
 		// A secret with the same name as a folder.
 		{Mount: kv2, Path: "prod/db", Data: map[string]any{"note": "folder and secret share this name"}},
 		{Mount: kv2, Path: "staging/db/postgres", Data: map[string]any{"username": "app", "password": "pg-staging-pass"}},
@@ -263,7 +267,16 @@ func (f *Fixture) write(ctx context.Context, s Secret) error {
 		_, err := f.admin.write(ctx, s.Mount+"destroy/"+s.Path, map[string]any{"versions": []int{1}})
 		return err
 	}
-	return put(s.Data)
+	if err := put(s.Data); err != nil {
+		return err
+	}
+	if kv2 && s.Meta != nil {
+		body := map[string]any{"custom_metadata": s.Meta, "max_versions": 10, "delete_version_after": "720h"}
+		if _, err := f.admin.write(ctx, s.Mount+"metadata/"+s.Path, body); err != nil {
+			return fmt.Errorf("metadata %s: %w", s.Path, err)
+		}
+	}
+	return nil
 }
 
 func (f *Fixture) policies(ctx context.Context) error {

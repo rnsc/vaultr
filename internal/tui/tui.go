@@ -135,9 +135,12 @@ type model struct {
 	cancel     context.CancelFunc
 
 	detail detailState
-	login  loginState
-	cfg    configState
-	ns     nsState
+	// showMeta shows the metadata pane in the secret view. It starts as
+	// show_metadata says, and m changes it for the rest of the session.
+	showMeta bool
+	login    loginState
+	cfg      configState
+	ns       nsState
 	// allNS searches every namespace at once (the switcher's first entry).
 	allNS  bool
 	banner string // persistent problem shown above the status line
@@ -175,6 +178,11 @@ type detailState struct {
 	meta    *vault.SecretMeta
 	// revealSeq identifies the latest reveal, so only its timer hides.
 	revealSeq int
+	// metaFocus puts the cursor in the metadata pane, at metaCursor.
+	metaFocus  bool
+	metaCursor int
+	// keyTop and metaTop are the first rows shown in each pane.
+	keyTop, metaTop int
 }
 
 type (
@@ -207,7 +215,7 @@ func newModel(opt Options) model {
 	ti := textinput.New()
 	ti.Prompt = "❯ "
 	ti.PromptStyle = sPointer
-	ti.Placeholder = "search paths and keys (k:key p:path)"
+	ti.Placeholder = "search paths and keys (k:key p:path m:metadata)"
 	ti.SetValue(opt.Query)
 	ti.Cursor.SetMode(inputCursorMode)
 	ti.Focus()
@@ -215,6 +223,9 @@ func newModel(opt Options) model {
 	sp.Spinner = spinner.MiniDot
 	sp.Style = sPointer
 	m := model{opt: opt, input: ti, spin: sp, header: opt.Header}
+	if opt.Backend != nil && opt.Backend.Settings() != nil {
+		m.showMeta = opt.Backend.Settings().ShowMetadata
+	}
 	switch {
 	case opt.Login != "":
 		m.initCmd = m.openLogin(opt.Login)
@@ -366,6 +377,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		m.scrollPanes()
 		return m, nil
 	case copyValueMsg:
 		if errors.Is(msg.err, vault.ErrTokenInvalid) {
@@ -581,13 +593,21 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		m.detail = detailState{}
 	case "up", "k", "ctrl+p":
-		if d.cursor > 0 {
+		if d.metaFocus {
+			d.moveMeta(-1)
+		} else if d.cursor > 0 {
 			d.cursor--
 		}
 	case "down", "j", "ctrl+n":
-		if d.cursor < len(d.keys)-1 {
+		if d.metaFocus {
+			d.moveMeta(1)
+		} else if d.cursor < len(d.keys)-1 {
 			d.cursor++
 		}
+	case "tab", "shift+tab":
+		return m, m.switchPane()
+	case "m":
+		m.toggleMeta()
 	case "r", " ":
 		d.reveal = !d.reveal
 		// Hide again after reveal_timeout, so values don't stay on screen
@@ -598,6 +618,12 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Tick(t, func(time.Time) tea.Msg { return hideMsg{seq} })
 		}
 	case "enter", "c", "ctrl+y":
+		if d.metaFocus {
+			if r, ok := d.selectedMeta(); ok {
+				return m, m.copy(r.label, r.value)
+			}
+			return m, nil
+		}
 		if len(d.keys) > 0 {
 			k := d.keys[d.cursor]
 			return m, m.copy(k, d.values[k])
@@ -617,6 +643,7 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.setFlash("opened in the browser: "+u, false)
 	}
+	m.scrollPanes()
 	return m, nil
 }
 
@@ -776,11 +803,12 @@ func (m model) viewList() string {
 	lines := 0
 	for i := m.offset; i < end; i++ {
 		r := m.results[i]
+		meta := search.MetaMatches(r, m.input.Value())
 		var line string
 		if i < m.recentN {
-			line = renderRow(r, terms, m.width-2-len("  recent"), m.allNS) + sSubtle.Render("  recent")
+			line = renderRow(r, terms, m.width-2-len("  recent"), m.allNS, meta) + sSubtle.Render("  recent")
 		} else {
-			line = renderRow(r, terms, m.width-2, m.allNS)
+			line = renderRow(r, terms, m.width-2, m.allNS, meta)
 		}
 		if i == m.cursor {
 			line = sPointer.Render("▌") + sSel.Width(m.width-1).Render(line)
@@ -866,40 +894,36 @@ func (m model) viewDetail() string {
 		lines++
 	}
 	b.WriteString("\n")
+	keyMsg := ""
 	switch {
 	case d.loading:
-		b.WriteString(sSubtle.Render(" loading…") + "\n")
-		lines++
+		keyMsg = "loading…"
 	case d.err != nil:
-		b.WriteString(sErr.Render(" "+d.err.Error()) + "\n")
-		lines++
+		keyMsg = d.err.Error()
 	case len(d.keys) == 0:
-		b.WriteString(sSubtle.Render(" (no data)") + "\n")
-		lines++
-	default:
+		keyMsg = "(no data)"
+	}
+	var keyLines []string
+	if keyMsg == "" {
 		w := 0
 		for _, k := range d.keys {
 			w = max(w, lipgloss.Width(k))
 		}
-		for i, k := range d.keys {
+		for _, k := range d.keys {
 			v := d.values[k]
 			if !d.reveal {
 				v = "••••••••"
 			} else {
 				v = strings.ReplaceAll(v, "\n", "⏎")
 			}
-			line := sKey.Render(pad(k, w)) + "  " + v
-			line = truncate(line, m.width-2)
-			if i == d.cursor {
-				line = sPointer.Render("▌") + sSel.Width(m.width-1).Render(line)
-			} else {
-				line = " " + line
-			}
-			b.WriteString(line + "\n")
-			lines++
+			keyLines = append(keyLines, sKey.Render(pad(k, w))+"  "+v)
 		}
 	}
-	helpText, helpN := helpBlock("↑↓ move · r reveal · c copy value · y copy path"+d.versionHelp()+" · o Vault UI · R reload · esc back", m.width)
+	helpText, helpN := helpBlock(m.detailHelp(), m.width)
+	for _, l := range m.detailBody(keyLines, keyMsg) {
+		b.WriteString(l + "\n")
+		lines++
+	}
 	for ; lines < m.height-1-helpN; lines++ {
 		b.WriteString("\n")
 	}
@@ -908,12 +932,21 @@ func (m model) viewDetail() string {
 	return b.String()
 }
 
-func renderRow(r search.Row, terms []string, width int, withNS bool) string {
+func renderRow(r search.Row, terms []string, width int, withNS bool, meta []string) string {
 	e := r.Entry
-	// Too wide: the middle of the path gives way first, so the mount, the
+	// Too wide: the matched metadata gives way first (it takes at most a
+	// third of the row), then the middle of the path, so the mount, the
 	// end of the path and the key stay visible.
 	mountText, rel := e.Mount, e.Rel()
-	other := 0 // namespace and key
+	other := 0 // namespace, key and metadata
+	metaText := ""
+	if len(meta) > 0 {
+		metaText = strings.Join(meta, " ")
+		if lipgloss.Width(metaText)+2 > width/3 {
+			metaText = truncate(metaText, max(0, width/3-2))
+		}
+		other += 2 + lipgloss.Width(metaText)
+	}
 	if withNS {
 		other += lipgloss.Width(nsLabel(e.Namespace)) + 3
 	}
@@ -937,6 +970,9 @@ func renderRow(r search.Row, terms []string, width int, withNS bool) string {
 	if r.Key != "" {
 		s += sSubtle.Render("  ⟶ ") + highlight(r.Key, terms, sKey)
 	}
+	if metaText != "" {
+		s += "  " + highlight(metaText, terms, sSubtle)
+	}
 	return truncate(s, width)
 }
 
@@ -945,7 +981,7 @@ func highlightTerms(q string) []string {
 	for _, f := range strings.Fields(strings.ToLower(q)) {
 		if i := strings.IndexByte(f, ':'); i >= 0 {
 			switch f[:i] {
-			case "k", "key", "p", "path":
+			case "k", "key", "p", "path", "m", "meta":
 				f = f[i+1:]
 			}
 		}

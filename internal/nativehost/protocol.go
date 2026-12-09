@@ -121,6 +121,9 @@ type Item struct {
 	Namespace string `json:"namespace"`
 	Path      string `json:"path"`
 	Key       string `json:"key,omitempty"`
+	// Meta holds the custom metadata pairs ("key=value") the query
+	// matched, to show why the item matched.
+	Meta []string `json:"meta,omitempty"`
 }
 
 // SearchResult answers search.

@@ -35,6 +35,15 @@ Sleep 900ms
 # Values are masked until revealed.
 Type "r"
 Sleep 1.8s
+# m shows the metadata pane; tab moves the cursor into it.
+Type "m"
+Sleep 2s
+Tab
+Sleep 500ms
+Down
+Sleep 400ms
+Down
+Sleep 1.2s
 Escape
 Sleep 400ms
 
@@ -42,6 +51,11 @@ Sleep 400ms
 Escape
 Type "k:password"
 Sleep 1.8s
+Escape
+
+# m: searches custom metadata.
+Type "m:team-payments"
+Sleep 2s
 Escape
 
 # A secret added after the index was built: enter refreshes the index.

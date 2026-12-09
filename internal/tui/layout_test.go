@@ -67,7 +67,7 @@ func TestTail(t *testing.T) {
 func TestVeryNarrowRowsKeepTheKey(t *testing.T) {
 	e := testEntries[0] // secret/prod/payments/stripe
 	e.Mount, e.Path = "a-very-long-mount-name/", "a-very-long-mount-name/prod/payments/stripe"
-	row := renderRow(searchRow(&e, "webhook_secret"), nil, 38, false)
+	row := renderRow(searchRow(&e, "webhook_secret"), nil, 38, false, nil)
 	if got := plain(row); !strings.HasSuffix(got, "stripe  ⟶ webhook_secret") || lipgloss.Width(got) > 38 {
 		t.Errorf("%q (%d wide)", got, lipgloss.Width(got))
 	}

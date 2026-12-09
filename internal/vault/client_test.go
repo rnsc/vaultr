@@ -253,11 +253,15 @@ func TestRetryOnRateLimit(t *testing.T) {
 		}
 	}
 
-	// It gives up after maxRetries and reports the 429.
-	limited, waits = 100, nil
+	// It gives up once it has waited retryBudget in all, and reports the 429.
+	limited, waits = 1000, nil
 	_, err := c.Read(context.Background(), "secret/data/x")
-	if err == nil || !strings.Contains(err.Error(), "HTTP 429") || len(waits) != maxRetries {
-		t.Errorf("err %v after %d waits", err, len(waits))
+	var total time.Duration
+	for _, w := range waits {
+		total += w
+	}
+	if err == nil || !strings.Contains(err.Error(), "HTTP 429") || total < retryBudget || total-waits[len(waits)-1] >= retryBudget {
+		t.Errorf("err %v after %d waits (%v)", err, len(waits), total)
 	}
 
 	// A cancelled context stops the waiting.
@@ -267,6 +271,30 @@ func TestRetryOnRateLimit(t *testing.T) {
 	cancel()
 	if _, err := c.Read(ctx, "secret/data/x"); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// "Retry-After: 0" on every answer still ends, once the budget is used up.
+func TestRetryAfterZeroEnds(t *testing.T) {
+	var total time.Duration
+	orig := sleep
+	sleep = func(_ context.Context, d time.Duration) error { total += d; return nil }
+	t.Cleanup(func() { sleep = orig })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	c, _ := New(Config{Addr: srv.URL, Token: "t"})
+	done := make(chan error, 1)
+	go func() { _, err := c.Read(context.Background(), "secret/data/x"); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "HTTP 429") || total < retryBudget {
+			t.Errorf("err %v after waiting %v", err, total)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still retrying")
 	}
 }
 
@@ -288,7 +316,7 @@ func TestSecretVersions(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/secret/metadata/app/db":
 			_, _ = w.Write([]byte(`{"data":{"current_version":3,"created_time":"2026-01-01T10:00:00Z","updated_time":"2026-01-03T10:00:00Z",
-				"custom_metadata":{"owner":"team-a"},"versions":{
+				"custom_metadata":{"owner":"team-a"},"oldest_version":1,"max_versions":5,"delete_version_after":"72h0m0s","cas_required":true,"versions":{
 				"3":{"created_time":"2026-01-03T10:00:00Z","deletion_time":"","destroyed":false},
 				"1":{"created_time":"2026-01-01T10:00:00Z","deletion_time":"","destroyed":true},
 				"2":{"created_time":"2026-01-02T10:00:00Z","deletion_time":"2026-01-02T11:00:00Z","destroyed":false}}}}`))
@@ -312,6 +340,16 @@ func TestSecretVersions(t *testing.T) {
 	m, err := c.SecretMetadata(ctx, kv2, "app/db")
 	if err != nil || m.Current != 3 || len(m.Versions) != 3 || m.Custom["owner"] != "team-a" {
 		t.Fatalf("metadata %+v %v", m, err)
+	}
+	if m.Oldest != 1 || m.MaxVersions != 5 || m.DeleteAfter != 72*time.Hour || !m.CASRequired {
+		t.Errorf("settings %+v", m)
+	}
+	want := [][2]string{{"versions", "3 kept (1 to 3), current 3"}, {"max versions", "5"}, {"delete after", "72h0m0s"}, {"check-and-set", "required"}}
+	if got := m.Settings(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Settings() = %v", got)
+	}
+	if got := (SecretMeta{Current: 1}).Settings(); got[1][1] != "mount default" || got[2][1] != "mount default" || got[3][1] != "not required" {
+		t.Errorf("defaults: %v", got)
 	}
 	if m.Versions[0].N != 1 || !m.Versions[0].Destroyed || m.Versions[1].Deleted.IsZero() || !m.Versions[2].Live() {
 		t.Errorf("versions %+v", m.Versions)

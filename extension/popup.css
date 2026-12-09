@@ -115,6 +115,16 @@ button {
   font-weight: 600;
 }
 
+/* Matched custom metadata: shown after the key, and the first to shrink. */
+#results .meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+}
+
 #login {
   padding: 8px;
 }

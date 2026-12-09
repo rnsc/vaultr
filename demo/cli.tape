@@ -30,6 +30,20 @@ Sleep 300ms
 Enter
 Sleep 1.8s
 
+# Custom metadata: search it with m:, show it all with meta.
+Type "clear && vaultr find m:owner=team-payments"
+Sleep 300ms
+Enter
+Sleep 1.8s
+
+Type "vaultr meta secret/prod/payments/stripe"
+Sleep 300ms
+Enter
+Sleep 3s
+
+Type "clear"
+Enter
+
 # Tab completion: paths one folder at a time, then key names.
 Type "vaultr get secret/pr"
 Sleep 300ms
