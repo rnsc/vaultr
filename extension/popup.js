@@ -211,6 +211,13 @@ function render(items) {
     k.className = "key";
     k.textContent = it.key || "";
     li.append(k);
+    if (it.meta && it.meta.length) {
+      const md = document.createElement("span");
+      md.className = "meta";
+      md.textContent = it.meta.join(" ");
+      md.title = it.meta.join("\n");
+      li.append(md);
+    }
     if (i < (state.recent || 0)) {
       const rc = document.createElement("span");
       rc.className = "recent";

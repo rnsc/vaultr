@@ -14,6 +14,18 @@ type Row struct {
 	Key   string // empty for a secret without keys (or a paths-only index)
 
 	path, key string // lowercased
+	meta      []pair // the entry's custom metadata, lowercased
+}
+
+type pair struct{ k, v, kv string }
+
+func lowerPairs(m map[string]string) []pair {
+	var ps []pair
+	for k, v := range m {
+		k, v = strings.ToLower(k), strings.ToLower(v)
+		ps = append(ps, pair{k, v, k + "=" + v})
+	}
+	return ps
 }
 
 // Index holds precomputed rows.
@@ -32,12 +44,13 @@ func New(entries []index.Entry) *Index {
 			// the path, so "team-a db" narrows to team-a.
 			lp = strings.ToLower(e.Namespace) + "/" + lp
 		}
+		meta := lowerPairs(e.Meta)
 		if len(e.Keys) == 0 {
-			ix.Rows = append(ix.Rows, Row{Entry: e, path: lp})
+			ix.Rows = append(ix.Rows, Row{Entry: e, path: lp, meta: meta})
 			continue
 		}
 		for _, k := range e.Keys {
-			ix.Rows = append(ix.Rows, Row{Entry: e, Key: k, path: lp, key: strings.ToLower(k)})
+			ix.Rows = append(ix.Rows, Row{Entry: e, Key: k, path: lp, key: strings.ToLower(k), meta: meta})
 		}
 	}
 	return ix
@@ -45,7 +58,7 @@ func New(entries []index.Entry) *Index {
 
 type term struct {
 	s     string
-	field byte // 0 any, 'p' path only, 'k' key only
+	field byte // 0 any, 'p' path only, 'k' key only, 'm' metadata only
 }
 
 func parse(q string) []term {
@@ -57,6 +70,8 @@ func parse(q string) []term {
 			t.field, t.s = 'k', f[strings.IndexByte(f, ':')+1:]
 		case strings.HasPrefix(f, "p:") || strings.HasPrefix(f, "path:"):
 			t.field, t.s = 'p', f[strings.IndexByte(f, ':')+1:]
+		case strings.HasPrefix(f, "m:") || strings.HasPrefix(f, "meta:"):
+			t.field, t.s = 'm', f[strings.IndexByte(f, ':')+1:]
 		}
 		if t.s != "" {
 			ts = append(ts, t)
@@ -112,9 +127,16 @@ func (ix *Index) Search(q string, limit int) []Row {
 	return out
 }
 
-// match returns a score, or -1 if the term does not match.
+// match returns a score, or -1 if the term does not match. Metadata
+// scores lowest, so a term in a path or key name ranks first.
 func match(r *Row, t term) int {
 	best := -1
+	if t.field == 0 || t.field == 'm' {
+		best = matchMeta(r.meta, t.s)
+		if t.field == 'm' {
+			return best
+		}
+	}
 	if t.field != 'p' {
 		switch {
 		case r.key == "":
@@ -123,7 +145,7 @@ func match(r *Row, t term) int {
 		case strings.HasPrefix(r.key, t.s):
 			best = 60
 		case strings.Contains(r.key, t.s):
-			best = 40
+			best = max(best, 40)
 		}
 	}
 	if t.field != 'k' {
@@ -144,4 +166,47 @@ func match(r *Row, t term) int {
 		}
 	}
 	return best
+}
+
+// matchMeta scores a term against custom metadata: a key, a value, or a
+// "key=value" pair.
+func matchMeta(ps []pair, s string) int {
+	best := -1
+	for _, p := range ps {
+		switch {
+		case p.k == s || p.v == s || p.kv == s:
+			return 8
+		case strings.Contains(p.kv, s):
+			best = 5
+		}
+	}
+	return best
+}
+
+// MetaMatches returns the entry's custom metadata pairs ("key=value",
+// sorted) that a term of the query matches, to show why a row matched.
+func MetaMatches(e *index.Entry, q string) []string {
+	if len(e.Meta) == 0 {
+		return nil
+	}
+	var out []string
+	for _, k := range sortedKeys(e.Meta) {
+		p := lowerPairs(map[string]string{k: e.Meta[k]})[0]
+		for _, t := range parse(q) {
+			if (t.field == 0 || t.field == 'm') && strings.Contains(p.kv, t.s) {
+				out = append(out, k+"="+e.Meta[k])
+				break
+			}
+		}
+	}
+	return out
+}
+
+func sortedKeys(m map[string]string) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
 }

@@ -230,7 +230,7 @@ window.chrome = {
 const items = [
   { namespace: "", path: "secret/prod/db", key: "password" },
   { namespace: "", path: "secret/prod/db", key: "username" },
-  { namespace: "", path: "secret/prod/api", key: "token" },
+  { namespace: "", path: "secret/prod/api", key: "token", meta: ["owner=team-a", "tier=gold"] },
 ];
 window.base = (m) => {
   if (m.op === "loginState") return { result: { pending: false } };
@@ -356,6 +356,18 @@ func TestExtensionPopup(t *testing.T) {
 	evalJS(t, tab, `JSON.stringify(window.sent)`, &s)
 	if strings.Contains(s, `"type":"get"`) {
 		t.Errorf("the popup sent a get: %s", s)
+	}
+}
+
+// Rows that matched custom metadata show the pairs after the key.
+func TestExtensionPopupShowsMetadata(t *testing.T) {
+	t.Parallel()
+	tab := popupTab(t, "")
+	waitJS(t, tab, `document.querySelectorAll("#results li").length === 3`)
+	var metas []string
+	evalJS(t, tab, `[...document.querySelectorAll("#results li")].map((li) => li.querySelector(".meta")?.textContent || "")`, &metas)
+	if len(metas) != 3 || metas[0] != "" || metas[1] != "" || metas[2] != "owner=team-a tier=gold" {
+		t.Errorf("meta spans %q", metas)
 	}
 }
 

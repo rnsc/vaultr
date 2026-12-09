@@ -391,7 +391,7 @@ func (h *Handler) search(ctx context.Context, req Request, event func(any)) (Sea
 	}
 	res.Items = make([]Item, len(rows))
 	for i, r := range rows {
-		item := Item{Namespace: ns, Path: r.Entry.Path, Key: r.Key}
+		item := Item{Namespace: ns, Path: r.Entry.Path, Key: r.Key, Meta: search.MetaMatches(r.Entry, req.Query)}
 		if req.AllNamespaces {
 			item.Namespace = r.Entry.Namespace
 		}

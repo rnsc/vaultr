@@ -47,6 +47,8 @@ Usage:
   vaultr get [flags] PATH [KEY]  print a secret, or one key's value
   vaultr versions PATH           list a secret's versions (KV v2); read an
                                  older one with get --version N
+  vaultr meta [--json] PATH      show a secret's metadata (KV v2): times,
+                                 version settings, custom metadata, versions
   vaultr open [--print] PATH     open a secret in the Vault web UI, through
                                  its login page when [auth] method is set
   vaultr env [flags] PATH...     print the secrets' keys as shell exports
@@ -77,8 +79,10 @@ Every command except login and extension takes --ns NAMESPACE (or
 namespace. Tab completes namespace names.
 
 Query syntax: space separated terms, all must match (case-insensitive
-substring of the path or key name). Prefix a term with k: or p: to match
-only key names or only paths, e.g. "prod k:password".
+substring of the path, key name or custom metadata; metadata ranks
+last). Prefix a term with k:, p: or m: to match only key names, only
+paths or only custom metadata, e.g. "prod k:password" or
+"m:owner=team-a".
 
 Connection uses the standard VAULT_ADDR (or VAULT_URL), VAULT_TOKEN (or
 ~/.vault-token), VAULT_NAMESPACE, VAULT_CACERT, VAULT_CLIENT_CERT,
@@ -94,6 +98,10 @@ Settings:
   VAULTR_WORKERS     concurrent requests while indexing (default 32)
   VAULTR_MAX_AGE     cache lifetime, capped at 2h (default 2h)
   VAULTR_PATHS_ONLY  "1" to index paths without reading key names
+  VAULTR_INDEX_METADATA "0" to skip indexing custom metadata (KV v2),
+                     one request per secret fewer (default 1)
+  VAULTR_SHOW_METADATA "1" opens the TUI's secret view with the metadata
+                     pane shown (m toggles it)
   VAULTR_CLIP_CLEAR  clear copied values from the clipboard after this
                      long in the TUI (default 45s, 0 disables)
   VAULTR_REVEAL_TIMEOUT hide revealed values in the TUI again after
@@ -176,7 +184,7 @@ func run(ctx context.Context, args []string) error {
 	if !interactive {
 		switch cmd {
 		case "login":
-		case "find", "search", "f", "get", "g", "versions", "open", "env", "exec", "index", "reindex", "refresh":
+		case "find", "search", "f", "get", "g", "versions", "meta", "open", "env", "exec", "index", "reindex", "refresh":
 			err = a.ensureToken(ctx)
 		default:
 			err = a.settings.RequireToken()
@@ -194,6 +202,8 @@ func run(ctx context.Context, args []string) error {
 		return a.get(ctx, args[1:])
 	case "versions":
 		return a.versions(ctx, args[1:])
+	case "meta":
+		return a.meta(ctx, args[1:])
 	case "open":
 		return a.open(ctx, args[1:])
 	case "env":
@@ -225,6 +235,7 @@ type app struct {
 	maxAge    time.Duration
 	workers   int
 	pathsOnly bool
+	indexMeta bool
 	mounts    []string
 	clipClear time.Duration
 	// namespace overrides the configured one (--ns, or a switch in the
@@ -302,6 +313,7 @@ func (a *app) apply(s *config.Settings, c *vault.Client) {
 	a.maxAge = s.MaxAge
 	a.workers = s.Workers
 	a.pathsOnly = s.PathsOnly
+	a.indexMeta = s.IndexMetadata
 	a.mounts = s.Mounts
 	a.clipClear = s.ClipClear
 }
@@ -573,7 +585,7 @@ func configCmd(args []string) error {
 
 func isCommand(cmd string) bool {
 	switch cmd {
-	case "find", "search", "f", "get", "g", "versions", "open", "env", "exec", "index", "reindex", "refresh", "status", "purge", "login":
+	case "find", "search", "f", "get", "g", "versions", "meta", "open", "env", "exec", "index", "reindex", "refresh", "status", "purge", "login":
 		return true
 	}
 	return strings.HasPrefix(cmd, "-")
@@ -619,6 +631,7 @@ func (a *app) buildIndex(ctx context.Context, onProgress func(index.Progress)) (
 		Mounts:     mounts,
 		Workers:    a.workers,
 		PathsOnly:  a.pathsOnly,
+		Metadata:   a.indexMeta,
 		OnProgress: onProgress,
 	})
 	if err != nil {
@@ -769,11 +782,12 @@ func (a *app) find(ctx context.Context, args []string) error {
 		}
 		if *asJSON {
 			_ = enc.Encode(struct {
-				Namespace *string `json:"namespace,omitempty"`
-				Path      string  `json:"path"`
-				Key       string  `json:"key,omitempty"`
-				Value     *string `json:"value,omitempty"`
-			}{ns, r.Entry.Path, r.Key, val})
+				Namespace *string           `json:"namespace,omitempty"`
+				Path      string            `json:"path"`
+				Key       string            `json:"key,omitempty"`
+				Value     *string           `json:"value,omitempty"`
+				Metadata  map[string]string `json:"metadata,omitempty"`
+			}{ns, r.Entry.Path, r.Key, val, r.Entry.Meta})
 			continue
 		}
 		line := r.Entry.Path

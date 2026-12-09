@@ -34,6 +34,8 @@ type File struct {
 	Workers        int      `toml:"workers"`
 	MaxAge         string   `toml:"max_age"`
 	PathsOnly      bool     `toml:"paths_only"`
+	IndexMetadata  *bool    `toml:"index_metadata"`
+	ShowMetadata   bool     `toml:"show_metadata"`
 	ClipClear      string   `toml:"clip_clear"`
 	RevealTimeout  string   `toml:"reveal_timeout"`
 	CacheDir       string   `toml:"cache_dir"`
@@ -73,7 +75,11 @@ type Settings struct {
 	Workers   int
 	MaxAge    time.Duration
 	PathsOnly bool
-	ClipClear time.Duration
+	// IndexMetadata indexes KV v2 custom metadata, for searching it.
+	IndexMetadata bool
+	// ShowMetadata opens the TUI's secret view with its metadata pane.
+	ShowMetadata bool
+	ClipClear    time.Duration
 	// RevealTimeout hides revealed values in the TUI again after this
 	// long (0 never).
 	RevealTimeout time.Duration
@@ -267,16 +273,28 @@ func Load() (*Settings, error) {
 	}
 
 	// Booleans.
-	s.PathsOnly, s.Source["paths_only"] = f.PathsOnly, "config"
-	if !found {
-		s.Source["paths_only"] = "default"
-	}
-	if e := os.Getenv("VAULTR_PATHS_ONLY"); e != "" {
-		b, err := strconv.ParseBool(e)
-		if err != nil {
-			return nil, fmt.Errorf("VAULTR_PATHS_ONLY: invalid value %q", e)
+	boolean := func(name, env string, file *bool, def bool, dst *bool) error {
+		*dst, s.Source[name] = def, "default"
+		if file != nil && found {
+			*dst, s.Source[name] = *file, "config"
 		}
-		s.PathsOnly, s.Source["paths_only"] = b, "env VAULTR_PATHS_ONLY"
+		if e := os.Getenv(env); e != "" {
+			b, err := strconv.ParseBool(e)
+			if err != nil {
+				return fmt.Errorf("%s: invalid value %q", env, e)
+			}
+			*dst, s.Source[name] = b, "env "+env
+		}
+		return nil
+	}
+	if err := boolean("paths_only", "VAULTR_PATHS_ONLY", &f.PathsOnly, false, &s.PathsOnly); err != nil {
+		return nil, err
+	}
+	if err := boolean("index_metadata", "VAULTR_INDEX_METADATA", f.IndexMetadata, true, &s.IndexMetadata); err != nil {
+		return nil, err
+	}
+	if err := boolean("show_metadata", "VAULTR_SHOW_METADATA", &f.ShowMetadata, false, &s.ShowMetadata); err != nil {
+		return nil, err
 	}
 
 	// Cache dir.
@@ -352,6 +370,8 @@ func (s *Settings) Describe() string {
 		{"workers", strconv.Itoa(s.Workers)},
 		{"max_age", s.MaxAge.String()},
 		{"paths_only", strconv.FormatBool(s.PathsOnly)},
+		{"index_metadata", strconv.FormatBool(s.IndexMetadata)},
+		{"show_metadata", strconv.FormatBool(s.ShowMetadata)},
 		{"clip_clear", s.ClipClear.String()},
 		{"reveal_timeout", s.RevealTimeout.String()},
 		{"cache_dir", s.CacheDir},

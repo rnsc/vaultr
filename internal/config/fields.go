@@ -53,6 +53,8 @@ var Fields = []Field{
 	{Key: "workers", Kind: KindInt, Help: "Concurrent requests while indexing.", Example: "32", Env: "VAULTR_WORKERS"},
 	{Key: "max_age", Kind: KindDuration, Help: "Cache lifetime, capped at 2h.", Example: `"2h"`, Env: "VAULTR_MAX_AGE"},
 	{Key: "paths_only", Kind: KindBool, Help: "Index paths only, without reading key names.", Example: "false", Env: "VAULTR_PATHS_ONLY", Default: "false"},
+	{Key: "index_metadata", Kind: KindBool, Help: "Index the custom metadata of KV v2 secrets, so searches match it. Costs one more request per secret while indexing.", Example: "true", Env: "VAULTR_INDEX_METADATA", Default: "true"},
+	{Key: "show_metadata", Kind: KindBool, Help: "Open the TUI's secret view with the metadata pane shown (m toggles it).", Example: "false", Env: "VAULTR_SHOW_METADATA", Default: "false"},
 	{Key: "clip_clear", Kind: KindDuration, Help: `Clear copied values from the clipboard after this long ("0" disables).`, Example: `"45s"`, Env: "VAULTR_CLIP_CLEAR"},
 	{Key: "reveal_timeout", Kind: KindDuration, Help: `Hide values revealed in the TUI again after this long ("0" keeps them shown).`, Example: `"30s"`, Env: "VAULTR_REVEAL_TIMEOUT"},
 	{Key: "cache_dir", Help: "Where the encrypted index lives.", Example: `""`, Env: "VAULTR_CACHE_DIR"},
@@ -112,6 +114,8 @@ func (f File) Values() map[string]string {
 		"workers":            intStr(f.Workers),
 		"max_age":            f.MaxAge,
 		"paths_only":         strconv.FormatBool(f.PathsOnly),
+		"index_metadata":     strconv.FormatBool(f.IndexMetadata == nil || *f.IndexMetadata),
+		"show_metadata":      strconv.FormatBool(f.ShowMetadata),
 		"clip_clear":         f.ClipClear,
 		"reveal_timeout":     f.RevealTimeout,
 		"cache_dir":          f.CacheDir,
@@ -171,6 +175,7 @@ func FromValues(v map[string]string) (File, error) {
 		Workers:        num("workers"),
 		MaxAge:         get("max_age"),
 		PathsOnly:      boolean("paths_only"),
+		ShowMetadata:   boolean("show_metadata"),
 		ClipClear:      get("clip_clear"),
 		RevealTimeout:  get("reveal_timeout"),
 		CacheDir:       get("cache_dir"),
@@ -187,6 +192,10 @@ func FromValues(v map[string]string) (File, error) {
 		if m = strings.Trim(strings.TrimSpace(m), "/"); m != "" {
 			f.Mounts = append(f.Mounts, m)
 		}
+	}
+	if !boolean("index_metadata") {
+		no := false
+		f.IndexMetadata = &no
 	}
 	f.Auth.AutoLogin = boolean("auth.auto_login")
 	if !boolean("auth.save_token") {
@@ -271,6 +280,10 @@ func tomlValue(fd Field, f File) string {
 		v = f.Workers
 	case "paths_only":
 		v = f.PathsOnly
+	case "index_metadata":
+		v = f.IndexMetadata == nil || *f.IndexMetadata
+	case "show_metadata":
+		v = f.ShowMetadata
 	case "auth.callback_port":
 		v = f.Auth.CallbackPort
 	case "auth.save_token":

@@ -184,6 +184,7 @@ func (c *Client) send(ctx context.Context, withToken bool, ns, method, path stri
 		payload = b
 	}
 	var resp *http.Response
+	var waited time.Duration
 	for attempt := 0; ; attempt++ {
 		var rdr io.Reader
 		if payload != nil {
@@ -207,12 +208,13 @@ func (c *Client) send(ctx context.Context, withToken bool, ns, method, path stri
 		if err != nil {
 			return nil, err
 		}
-		if resp.StatusCode != http.StatusTooManyRequests || attempt >= maxRetries {
+		if resp.StatusCode != http.StatusTooManyRequests || waited >= retryBudget {
 			break
 		}
 		// Over a rate limit quota: wait and try again, so a busy server
 		// slows things down instead of leaving holes in the index.
 		wait := retryDelay(attempt, resp.Header.Get("Retry-After"))
+		waited += wait
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if err := sleep(ctx, wait); err != nil {
@@ -245,7 +247,11 @@ func (c *Client) send(ctx context.Context, withToken bool, ns, method, path stri
 }
 
 // maxRetries bounds retries of a rate-limited (HTTP 429) request.
-const maxRetries = 6
+// retryBudget is how long a request waits in total, over its retries,
+// for a rate limit quota to let it through. A count of retries isn't
+// enough: Vault asks for 1s at a time, and an index build sends many
+// requests at once, so some wait several rounds behind the others.
+const retryBudget = 2 * time.Minute
 
 // retryDelay is how long to wait before retry number attempt+1: the
 // server's Retry-After (seconds) when given, else an exponential backoff
@@ -492,10 +498,16 @@ func (v Version) Live() bool { return v.Deleted.IsZero() && !v.Destroyed }
 // a version, only when.
 type SecretMeta struct {
 	Current  int
+	Oldest   int
 	Created  time.Time
 	Updated  time.Time
 	Versions []Version // oldest first
 	Custom   map[string]string
+	// MaxVersions and DeleteAfter are 0 when the secret uses the mount's
+	// setting.
+	MaxVersions int
+	DeleteAfter time.Duration
+	CASRequired bool
 }
 
 // Version returns version n, if kept.
@@ -508,6 +520,32 @@ func (m SecretMeta) Version(n int) (Version, bool) {
 	return Version{}, false
 }
 
+// Settings describes the version settings for people, as label and value
+// pairs: how many versions are kept and the secret's own retention
+// settings.
+func (m SecretMeta) Settings() [][2]string {
+	kept := fmt.Sprintf("%d kept, current %d", len(m.Versions), m.Current)
+	if len(m.Versions) > 0 {
+		kept = fmt.Sprintf("%d kept (%d to %d), current %d", len(m.Versions), m.Versions[0].N, m.Versions[len(m.Versions)-1].N, m.Current)
+	}
+	maxV, del, cas := "mount default", "mount default", "not required"
+	if m.MaxVersions > 0 {
+		maxV = strconv.Itoa(m.MaxVersions)
+	}
+	if m.DeleteAfter > 0 {
+		del = m.DeleteAfter.String()
+	}
+	if m.CASRequired {
+		cas = "required"
+	}
+	return [][2]string{
+		{"versions", kept},
+		{"max versions", maxV},
+		{"delete after", del},
+		{"check-and-set", cas},
+	}
+}
+
 // SecretMetadata reads a KV v2 secret's versions and times.
 func (c *Client) SecretMetadata(ctx context.Context, m Mount, rel string) (SecretMeta, error) {
 	if m.KVVersion != 2 {
@@ -518,11 +556,15 @@ func (c *Client) SecretMetadata(ctx context.Context, m Mount, rel string) (Secre
 		return SecretMeta{}, err
 	}
 	var d struct {
-		Current  int               `json:"current_version"`
-		Created  time.Time         `json:"created_time"`
-		Updated  time.Time         `json:"updated_time"`
-		Custom   map[string]string `json:"custom_metadata"`
-		Versions map[string]struct {
+		Current     int               `json:"current_version"`
+		Oldest      int               `json:"oldest_version"`
+		Created     time.Time         `json:"created_time"`
+		Updated     time.Time         `json:"updated_time"`
+		Custom      map[string]string `json:"custom_metadata"`
+		MaxVersions int               `json:"max_versions"`
+		DeleteAfter string            `json:"delete_version_after"`
+		CASRequired bool              `json:"cas_required"`
+		Versions    map[string]struct {
 			Created   time.Time `json:"created_time"`
 			Deletion  string    `json:"deletion_time"`
 			Destroyed bool      `json:"destroyed"`
@@ -531,7 +573,12 @@ func (c *Client) SecretMetadata(ctx context.Context, m Mount, rel string) (Secre
 	if err := json.Unmarshal(resp.Data, &d); err != nil {
 		return SecretMeta{}, fmt.Errorf("metadata %s: %w", rel, err)
 	}
-	meta := SecretMeta{Current: d.Current, Created: d.Created, Updated: d.Updated, Custom: d.Custom}
+	meta := SecretMeta{Current: d.Current, Oldest: d.Oldest, Created: d.Created, Updated: d.Updated, Custom: d.Custom,
+		MaxVersions: d.MaxVersions, CASRequired: d.CASRequired}
+	// Vault sends a Go duration ("3h0m0s"); older versions may omit it.
+	if d.DeleteAfter != "" {
+		meta.DeleteAfter, _ = time.ParseDuration(d.DeleteAfter)
+	}
 	for k, v := range d.Versions {
 		n, err := strconv.Atoi(k)
 		if err != nil {

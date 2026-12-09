@@ -76,3 +76,54 @@ func TestNamespaceIsPartOfThePath(t *testing.T) {
 		t.Errorf("all three namespaces: %d rows", len(got))
 	}
 }
+
+func TestMetadata(t *testing.T) {
+	es := []index.Entry{
+		{Path: "secret/prod/db", Mount: "secret/", KV: 2, Keys: []string{"password"}, Meta: map[string]string{"owner": "Team-A", "rotation": "quarterly"}},
+		{Path: "secret/team-a/app", Mount: "secret/", KV: 2, Keys: []string{"token"}},
+		{Path: "secret/dev/cache", Mount: "secret/", KV: 2, Keys: []string{"url"}, Meta: map[string]string{"owner": "team-b"}},
+		{Path: "kv/legacy/ldap", Mount: "kv/", KV: 1},
+	}
+	ix := New(es)
+	cases := []struct {
+		q    string
+		want []string
+	}{
+		// A plain term matches metadata too, but ranks below a path.
+		{"team-a", []string{"secret/team-a/app#token", "secret/prod/db#password"}},
+		{"quarterly", []string{"secret/prod/db#password"}},
+		{"m:team-a", []string{"secret/prod/db#password"}},
+		{"m:owner=team-b", []string{"secret/dev/cache#url"}},
+		{"meta:owner", []string{"secret/prod/db#password", "secret/dev/cache#url"}},
+		{"m:owner prod", []string{"secret/prod/db#password"}},
+		{"k:team", nil}, // k: and p: ignore metadata
+		{"p:quarterly", nil},
+		{"m:app", nil}, // m: ignores paths and keys
+	}
+	for _, c := range cases {
+		got := keys(ix.Search(c.q, 0))
+		if len(got) != len(c.want) {
+			t.Errorf("%q: got %v, want %v", c.q, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%q: got %v, want %v", c.q, got, c.want)
+				break
+			}
+		}
+	}
+
+	if got := MetaMatches(&es[0], "prod m:TEAM"); len(got) != 1 || got[0] != "owner=Team-A" {
+		t.Errorf("MetaMatches: %v", got)
+	}
+	if got := MetaMatches(&es[0], "r q"); len(got) != 2 || got[0] != "owner=Team-A" || got[1] != "rotation=quarterly" {
+		t.Errorf("MetaMatches, sorted and once per pair: %v", got)
+	}
+	if got := MetaMatches(&es[0], "k:owner p:prod"); got != nil {
+		t.Errorf("MetaMatches with k:/p: terms: %v", got)
+	}
+	if got := MetaMatches(&es[1], "team"); got != nil {
+		t.Errorf("MetaMatches without metadata: %v", got)
+	}
+}

@@ -24,6 +24,7 @@ type fakeBackend struct {
 	mu        sync.Mutex
 	info      Info
 	secrets   map[string]map[string]map[string]string // ns -> path -> key -> value
+	meta      map[string]map[string]string            // path -> custom metadata
 	expires   time.Time
 	loggedIn  bool
 	recent    map[string][]string
@@ -85,7 +86,7 @@ func (f *fakeBackend) Namespaces(context.Context) ([]string, error) {
 func (f *fakeBackend) entries(ns string) []index.Entry {
 	var out []index.Entry
 	for p, keys := range f.secrets[ns] {
-		e := index.Entry{Path: p, Mount: p[:strings.IndexByte(p, '/')+1], KV: 2}
+		e := index.Entry{Path: p, Mount: p[:strings.IndexByte(p, '/')+1], KV: 2, Meta: f.meta[p]}
 		for k := range keys {
 			e.Keys = append(e.Keys, k)
 		}
@@ -333,6 +334,24 @@ func TestSearch(t *testing.T) {
 		if bytes.Contains(b, []byte("s3cr3t")) || bytes.Contains(b, []byte("dbuser")) {
 			t.Errorf("search %q leaked a value: %s", q, b)
 		}
+	}
+}
+
+func TestSearchMetadata(t *testing.T) {
+	f := newFake()
+	f.meta = map[string]map[string]string{"secret/prod/db": {"owner": "team-a", "tier": "gold"}}
+	h := &Handler{Backend: f}
+	r := mustOK[SearchResult](t, do(t, h, Request{ID: 1, Type: "search", Query: "m:team-a k:password"}))
+	if got := items(r); len(got) != 1 || got[0] != "|secret/prod/db#password" {
+		t.Fatalf("items %q", got)
+	}
+	if m := r.Items[0].Meta; len(m) != 1 || m[0] != "owner=team-a" {
+		t.Errorf("meta %q, want only the pair that matched", m)
+	}
+	// Without a metadata match, items carry none.
+	r = mustOK[SearchResult](t, do(t, h, Request{ID: 2, Type: "search", Query: "k:password"}))
+	if len(r.Items) == 0 || r.Items[0].Meta != nil {
+		t.Errorf("items %+v", r.Items)
 	}
 }
 

@@ -40,8 +40,10 @@ import (
 const MaxAge = 2 * time.Hour
 
 const (
-	magic         = "VLTRC1\n"
-	formatVersion = 2 // 2: payload holds the recent paths too; older files are rebuilt
+	magic = "VLTRC1\n"
+	// 2: payload holds the recent paths too; 3: entries hold custom
+	// metadata. Older files are rebuilt.
+	formatVersion = 3
 	cubbyPrefix   = "cubbyhole/vaultr/"
 )
 

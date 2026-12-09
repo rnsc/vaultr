@@ -29,6 +29,7 @@ func TestRoundTrip(t *testing.T) {
 		"address": "https://v.example.com", "namespace": "/team-a/", "token_namespace": "/",
 		"ca_cert": "/ca.pem", "mounts": " secret/ , kv-team,, ", "workers": "8", "max_age": "30m",
 		"paths_only": "true", "clip_clear": "0", "cache_dir": "/tmp/c",
+		"index_metadata": "false", "show_metadata": "true",
 		"auth.method": "LDAP", "auth.mount": "/corp-ldap/", "auth.username": "jdoe",
 		"auth.namespace": "/", "auth.callback_port": "8300", "auth.save_token": "false",
 		"auth.auto_login": "true",
@@ -55,7 +56,7 @@ func TestRoundTrip(t *testing.T) {
 	want := map[string]string{
 		"namespace": "team-a", "token_namespace": "/", "mounts": "secret, kv-team",
 		"auth.method": "ldap", "auth.mount": "corp-ldap", "auth.namespace": "/", "auth.save_token": "false",
-		"auth.auto_login": "true",
+		"auth.auto_login": "true", "index_metadata": "false", "show_metadata": "true",
 	}
 	for k, v := range want {
 		if got := back.Values()[k]; got != v {
@@ -72,6 +73,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if s.Auth != (AuthSettings{Method: "ldap", Mount: "corp-ldap", Username: "jdoe", Namespace: "", CallbackPort: 8300, SaveToken: false, AutoLogin: true}) {
 		t.Errorf("auth settings %+v", s.Auth)
+	}
+	if s.IndexMetadata || !s.ShowMetadata {
+		t.Errorf("metadata settings: index %v show %v", s.IndexMetadata, s.ShowMetadata)
 	}
 }
 
