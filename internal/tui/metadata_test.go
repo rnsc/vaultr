@@ -106,7 +106,12 @@ func TestMetadataPane(t *testing.T) {
 	if m.detail.cursor != 29 || !strings.Contains(view(), "k29") || strings.Contains(view(), "k00") {
 		t.Errorf("keys didn't scroll to the last one:\n%s", view())
 	}
-	m = press(t, m, "c")
+	// Moving up inside the pane moves the cursor, not the pane.
+	m = press(t, m, "up")
+	if v := view(); !strings.Contains(v, "k29") || !strings.Contains(v, "keys  25–30 of 30") {
+		t.Errorf("up shifted the pane:\n%s", v)
+	}
+	m = press(t, m, "down", "c")
 	if clip.get() != "v29" {
 		t.Errorf("copied %q from the keys", clip.get())
 	}
@@ -151,6 +156,21 @@ func TestSplitHeights(t *testing.T) {
 	} {
 		if a, b := splitHeights(c.rows, c.a, c.b); a != c.wa || b != c.wb {
 			t.Errorf("splitHeights(%d, %d, %d) = %d, %d; want %d, %d", c.rows, c.a, c.b, a, b, c.wa, c.wb)
+		}
+	}
+}
+
+func TestScrollTop(t *testing.T) {
+	for _, c := range []struct{ top, cursor, h, n, want int }{
+		{0, 3, 5, 30, 0},    // visible: stays
+		{0, 5, 5, 30, 1},    // one below: moves one
+		{10, 12, 5, 30, 10}, // moving up inside the pane: stays
+		{10, 9, 5, 30, 9},   // above: moves up to it
+		{28, 29, 5, 30, 25}, // never past the end
+		{3, 0, 10, 4, 0},    // all fit: from the top
+	} {
+		if got := scrollTop(c.top, c.cursor, c.h, c.n); got != c.want {
+			t.Errorf("scrollTop(%d, %d, %d, %d) = %d, want %d", c.top, c.cursor, c.h, c.n, got, c.want)
 		}
 	}
 }

@@ -116,14 +116,26 @@ func (d detailState) metaLines() []string {
 	return lines
 }
 
-// pane renders the rows of a pane that fit in h lines, scrolled so the
-// cursor is visible, and returns the first row shown.
-func pane(items []string, cursor, h, width int, focused bool) ([]string, int) {
+// scrollTop moves a pane's first row as little as needed to show the
+// cursor in h lines, and fills the pane when it has rows to spare.
+func scrollTop(top, cursor, h, n int) int {
+	switch {
+	case cursor < top:
+		top = cursor
+	case h > 0 && cursor >= top+h:
+		top = cursor - h + 1
+	}
+	return max(0, min(top, n-h))
+}
+
+// pane renders the rows of a pane that fit in h lines, from top (moved
+// if needed to show the cursor), and returns the first row shown.
+func pane(items []string, cursor, top, h, width int, focused bool) ([]string, int) {
 	if h < 1 || len(items) == 0 {
 		return nil, 0
 	}
 	cursor = min(cursor, len(items)-1)
-	top := max(0, cursor-h+1)
+	top = scrollTop(top, cursor, h, len(items))
 	end := min(len(items), top+h)
 	out := make([]string, 0, end-top)
 	for i := top; i < end; i++ {
@@ -165,9 +177,49 @@ func splitHeights(rows, a, b int) (int, int) {
 	return min(a, rows-hb), hb
 }
 
-// detailBody renders the panes of the secret view in avail lines.
-func (m model) detailBody(keyLines []string, keyMsg string, avail int) []string {
+// detailHelp is the secret view's help line.
+func (m model) detailHelp() string {
+	help := "↑↓ move · r reveal · c copy value · y copy path" + m.detail.versionHelp() + " · m metadata"
+	if m.showMeta {
+		help += " · tab switch pane"
+	}
+	return help + " · o Vault UI · R reload · esc back"
+}
+
+// detailHead is how many lines the secret view's title takes, with the
+// blank line under it.
+func (d detailState) detailHead() int {
+	if vl, _ := d.versionLine(); vl != "" {
+		return 3
+	}
+	return 2
+}
+
+// paneHeights is how many rows of keys and of metadata fit on screen.
+func (m model) paneHeights() (keys, meta int) {
 	d := m.detail
+	_, helpN := helpBlock(m.detailHelp(), m.width)
+	avail := m.height - 1 - helpN - d.detailHead()
+	if !m.showMeta {
+		return avail, 0
+	}
+	hk, hm := splitHeights(avail-3, max(len(d.keys), 1), max(len(d.metaRows()), 1)) // two titles and a blank line
+	return max(hk, 1), max(hm, 1)
+}
+
+// scrollPanes keeps each pane's cursor on screen, moving the pane only
+// when the cursor leaves it.
+func (m *model) scrollPanes() {
+	hk, hm := m.paneHeights()
+	d := &m.detail
+	d.keyTop = scrollTop(d.keyTop, d.cursor, hk, len(d.keys))
+	d.metaTop = scrollTop(d.metaTop, d.metaCursor, hm, len(d.metaRows()))
+}
+
+// detailBody renders the panes of the secret view.
+func (m model) detailBody(keyLines []string, keyMsg string) []string {
+	d := m.detail
+	hk, hm := m.paneHeights()
 	msgLine := func(s string, err bool) []string {
 		st := sSubtle
 		if err {
@@ -175,43 +227,30 @@ func (m model) detailBody(keyLines []string, keyMsg string, avail int) []string 
 		}
 		return []string{st.Render(truncate(" "+s, m.width))}
 	}
-	keysBlock := func(h int) []string {
+	if !m.showMeta {
 		if keyMsg != "" {
 			return msgLine(keyMsg, d.err != nil)
 		}
-		out, _ := pane(keyLines, d.cursor, h, m.width, !d.metaFocus)
+		out, _ := pane(keyLines, d.cursor, d.keyTop, hk, m.width, true)
 		return out
 	}
-	if !m.showMeta {
-		return keysBlock(avail)
-	}
-	metaLines := d.metaLines()
-	nk, nm := len(keyLines), len(metaLines)
-	if keyMsg != "" {
-		nk = 1
-	}
-	if nm == 0 {
-		nm = 1
-	}
-	hk, hm := splitHeights(avail-3, nk, nm) // two titles and a blank line
-	hk, hm = max(hk, 1), max(hm, 1)
 
 	var out []string
 	if keyMsg != "" {
 		out = append(out, paneTitle("keys", -1, 0, 0, false))
-		out = append(out, keysBlock(hk)...)
+		out = append(out, msgLine(keyMsg, d.err != nil)...)
 	} else {
-		ks, top := pane(keyLines, d.cursor, hk, m.width, !d.metaFocus)
+		ks, top := pane(keyLines, d.cursor, d.keyTop, hk, m.width, !d.metaFocus)
 		out = append(out, paneTitle("keys", len(keyLines), top, len(ks), !d.metaFocus))
 		out = append(out, ks...)
 	}
 	out = append(out, "")
+	metaLines := d.metaLines()
 	if len(metaLines) == 0 {
 		out = append(out, paneTitle("metadata", -1, 0, 0, false))
-		out = append(out, msgLine(d.metaNote(), false)...)
-		return out
+		return append(out, msgLine(d.metaNote(), false)...)
 	}
-	ms, top := pane(metaLines, d.metaCursor, hm, m.width, d.metaFocus)
+	ms, top := pane(metaLines, d.metaCursor, d.metaTop, hm, m.width, d.metaFocus)
 	out = append(out, paneTitle("metadata", len(metaLines), top, len(ms), d.metaFocus))
 	return append(out, ms...)
 }

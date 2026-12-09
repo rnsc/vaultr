@@ -258,9 +258,11 @@ const retryBudget = 2 * time.Minute
 // from 250ms, with jitter so parallel workers don't retry in lockstep.
 // Both are capped at 10s.
 func retryDelay(attempt int, retryAfter string) time.Duration {
-	const maxWait = 10 * time.Second
+	const minWait, maxWait = 250 * time.Millisecond, 10 * time.Second
 	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs >= 0 {
-		return min(time.Duration(secs)*time.Second, maxWait)
+		// "Retry-After: 0" would retry at once, and never use up the
+		// retry budget.
+		return max(min(time.Duration(secs)*time.Second, maxWait), minWait)
 	}
 	d := min(250*time.Millisecond<<attempt, maxWait)
 	return d/2 + time.Duration(rand.Int64N(int64(d/2)+1))

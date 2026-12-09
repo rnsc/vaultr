@@ -181,6 +181,8 @@ type detailState struct {
 	// metaFocus puts the cursor in the metadata pane, at metaCursor.
 	metaFocus  bool
 	metaCursor int
+	// keyTop and metaTop are the first rows shown in each pane.
+	keyTop, metaTop int
 }
 
 type (
@@ -375,6 +377,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		m.scrollPanes()
 		return m, nil
 	case copyValueMsg:
 		if errors.Is(msg.err, vault.ErrTokenInvalid) {
@@ -640,6 +643,7 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.setFlash("opened in the browser: "+u, false)
 	}
+	m.scrollPanes()
 	return m, nil
 }
 
@@ -915,12 +919,8 @@ func (m model) viewDetail() string {
 			keyLines = append(keyLines, sKey.Render(pad(k, w))+"  "+v)
 		}
 	}
-	help := "↑↓ move · r reveal · c copy value · y copy path" + d.versionHelp() + " · m metadata"
-	if m.showMeta {
-		help += " · tab switch pane"
-	}
-	helpText, helpN := helpBlock(help+" · o Vault UI · R reload · esc back", m.width)
-	for _, l := range m.detailBody(keyLines, keyMsg, m.height-1-helpN-lines) {
+	helpText, helpN := helpBlock(m.detailHelp(), m.width)
+	for _, l := range m.detailBody(keyLines, keyMsg) {
 		b.WriteString(l + "\n")
 		lines++
 	}
@@ -981,7 +981,7 @@ func highlightTerms(q string) []string {
 	for _, f := range strings.Fields(strings.ToLower(q)) {
 		if i := strings.IndexByte(f, ':'); i >= 0 {
 			switch f[:i] {
-			case "k", "key", "p", "path":
+			case "k", "key", "p", "path", "m", "meta":
 				f = f[i+1:]
 			}
 		}

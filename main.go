@@ -36,7 +36,8 @@ var version = "dev"
 // errNoMatch exits 1 without a message, like grep.
 var errNoMatch = errors.New("no match")
 
-const usage = `vaultr: search Vault KV paths and key names, fetch values on demand.
+const usage = `vaultr: search Vault KV paths, key names and custom metadata, fetch
+values on demand.
 
 Usage:
   vaultr [-r] [QUERY...]         interactive search (TUI); -r refreshes the

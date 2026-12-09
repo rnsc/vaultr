@@ -1,5 +1,5 @@
-// Package index crawls KV mounts and records secret paths and key names
-// (never values).
+// Package index crawls KV mounts and records secret paths, key names and
+// KV v2 custom metadata (never values).
 package index
 
 import (

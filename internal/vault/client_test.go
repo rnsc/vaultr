@@ -274,6 +274,30 @@ func TestRetryOnRateLimit(t *testing.T) {
 	}
 }
 
+// "Retry-After: 0" on every answer still ends, once the budget is used up.
+func TestRetryAfterZeroEnds(t *testing.T) {
+	var total time.Duration
+	orig := sleep
+	sleep = func(_ context.Context, d time.Duration) error { total += d; return nil }
+	t.Cleanup(func() { sleep = orig })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	c, _ := New(Config{Addr: srv.URL, Token: "t"})
+	done := make(chan error, 1)
+	go func() { _, err := c.Read(context.Background(), "secret/data/x"); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "HTTP 429") || total < retryBudget {
+			t.Errorf("err %v after waiting %v", err, total)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still retrying")
+	}
+}
+
 func TestRetryDelay(t *testing.T) {
 	if d := retryDelay(0, "120"); d != 10*time.Second {
 		t.Errorf("Retry-After capped: %v", d)

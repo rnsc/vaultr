@@ -252,8 +252,9 @@ added since, refresh it:
   the `-r` retry. `vaultr refresh` (or `vaultr index`) refreshes without
   searching.
 
-A refresh re-crawls every mount, which takes about a second for a few
-thousand secrets.
+A refresh re-crawls every mount, which takes a second or two for a few
+thousand secrets: one request per secret for its keys, and one more for
+its custom metadata on KV v2 (`index_metadata = false` skips that one).
 
 ### TUI keys
 
@@ -463,8 +464,10 @@ names.
 If the server has a rate limit quota (Vault Enterprise, and also Vault CE
 and OpenBao), a burst of index requests can get `HTTP 429` answers. vaultr
 waits and retries them, following the server's `Retry-After` when given,
-so a busy server makes indexing slower rather than incomplete. If it's
-still too slow, lower `workers`.
+so a busy server makes indexing slower rather than incomplete. A request
+gives up after waiting 2 minutes in all. Indexing custom metadata doubles
+the requests on KV v2 mounts; if it's still too slow, lower `workers` or
+set `index_metadata = false`.
 
 ### Logging in
 

@@ -1,4 +1,5 @@
-// Package search matches queries against indexed paths and key names.
+// Package search matches queries against indexed paths, key names and
+// custom metadata.
 package search
 
 import (
@@ -80,9 +81,10 @@ func parse(q string) []term {
 	return ts
 }
 
-// Search returns rows where every term matches the path or key name, best
-// matches first. Terms are case-insensitive substrings; prefix a term with
-// "k:" or "p:" to restrict it to key names or paths. limit <= 0 means all.
+// Search returns rows where every term matches the path, key name or
+// custom metadata, best matches first. Terms are case-insensitive
+// substrings; prefix a term with "k:", "p:" or "m:" to restrict it to key
+// names, paths or metadata. limit <= 0 means all.
 func (ix *Index) Search(q string, limit int) []Row {
 	terms := parse(q)
 	if len(terms) == 0 {
