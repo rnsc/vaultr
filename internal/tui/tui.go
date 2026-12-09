@@ -803,7 +803,7 @@ func (m model) viewList() string {
 	lines := 0
 	for i := m.offset; i < end; i++ {
 		r := m.results[i]
-		meta := search.MetaMatches(r.Entry, m.input.Value())
+		meta := search.MetaMatches(r, m.input.Value())
 		var line string
 		if i < m.recentN {
 			line = renderRow(r, terms, m.width-2-len("  recent"), m.allNS, meta) + sSubtle.Render("  recent")

@@ -185,17 +185,29 @@ func matchMeta(ps []pair, s string) int {
 	return best
 }
 
-// MetaMatches returns the entry's custom metadata pairs ("key=value",
-// sorted) that a term of the query matches, to show why a row matched.
-func MetaMatches(e *index.Entry, q string) []string {
+// MetaMatches returns the row's custom metadata pairs ("key=value",
+// sorted) that a term of the query matches, to show why the row matched.
+func MetaMatches(r Row, q string) []string {
+	e := r.Entry
 	if len(e.Meta) == 0 {
 		return nil
+	}
+	// Only terms that the path or key name didn't match already: they
+	// are why the row matched.
+	var terms []string
+	for _, t := range parse(q) {
+		switch {
+		case t.field == 'm':
+			terms = append(terms, t.s)
+		case t.field == 0 && !strings.Contains(r.path, t.s) && !strings.Contains(r.key, t.s):
+			terms = append(terms, t.s)
+		}
 	}
 	var out []string
 	for _, k := range sortedKeys(e.Meta) {
 		p := lowerPairs(map[string]string{k: e.Meta[k]})[0]
-		for _, t := range parse(q) {
-			if (t.field == 0 || t.field == 'm') && strings.Contains(p.kv, t.s) {
+		for _, s := range terms {
+			if strings.Contains(p.kv, s) {
 				out = append(out, k+"="+e.Meta[k])
 				break
 			}

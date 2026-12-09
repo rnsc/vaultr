@@ -114,16 +114,21 @@ func TestMetadata(t *testing.T) {
 		}
 	}
 
-	if got := MetaMatches(&es[0], "prod m:TEAM"); len(got) != 1 || got[0] != "owner=Team-A" {
+	db, app := ix.Rows[0], ix.Rows[1] // secret/prod/db#password, secret/team-a/app#token
+	if got := MetaMatches(db, "prod m:TEAM"); len(got) != 1 || got[0] != "owner=Team-A" {
 		t.Errorf("MetaMatches: %v", got)
 	}
-	if got := MetaMatches(&es[0], "r q"); len(got) != 2 || got[0] != "owner=Team-A" || got[1] != "rotation=quarterly" {
+	if got := MetaMatches(db, "own quart"); len(got) != 2 || got[0] != "owner=Team-A" || got[1] != "rotation=quarterly" {
 		t.Errorf("MetaMatches, sorted and once per pair: %v", got)
 	}
-	if got := MetaMatches(&es[0], "k:owner p:prod"); got != nil {
+	// "a" is in the key name already: the metadata isn't why the row matched.
+	if got := MetaMatches(db, "a"); got != nil {
+		t.Errorf("MetaMatches for a term the key matched: %v", got)
+	}
+	if got := MetaMatches(db, "k:owner p:prod"); got != nil {
 		t.Errorf("MetaMatches with k:/p: terms: %v", got)
 	}
-	if got := MetaMatches(&es[1], "team"); got != nil {
+	if got := MetaMatches(app, "team"); got != nil {
 		t.Errorf("MetaMatches without metadata: %v", got)
 	}
 }
